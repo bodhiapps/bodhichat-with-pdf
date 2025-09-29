@@ -5,6 +5,18 @@ const nextConfig = {
   images: {
     unoptimized: true,
   },
+  experimental: {
+    asyncWebAssembly: true,
+  },
+  webpack: (config) => {
+    // Enable WebAssembly support
+    config.experiments = {
+      ...config.experiments,
+      asyncWebAssembly: true,
+    };
+    
+    return config;
+  },
 };
 
 export default nextConfig;

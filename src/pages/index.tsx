@@ -1,7 +1,9 @@
 import React, { useState, useCallback, useEffect } from 'react';
 import { PDFUpload } from '../components/PDFUpload';
+import { VectorSearch } from '../components/VectorSearch';
 import { extractTextFromPDF, convertPDFToStructuredText, convertToMarkdown } from '../lib/pdf-utils';
-import { FileText, Zap, Database, CheckCircle } from 'lucide-react';
+import { VectorDatabase, SearchResult } from '../lib/vector-db';
+import { FileText, Zap, Database, CheckCircle, Search as SearchIcon } from 'lucide-react';
 
 interface StoredDocument {
   id: string;
@@ -14,10 +16,13 @@ interface StoredDocument {
 
 export default function Home() {
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isSearching, setIsSearching] = useState(false);
   const [error, setError] = useState<string>('');
   const [success, setSuccess] = useState<string>('');
   const [storedDocs, setStoredDocs] = useState<StoredDocument[]>([]);
   const [fileName, setFileName] = useState<string>('');
+  const [vectorDB] = useState(() => new VectorDatabase());
+  const [vectorStats, setVectorStats] = useState({ documentCount: 0, totalChunks: 0, indexVersion: 0 });
 
   // localStorage utilities
   const STORAGE_KEY = 'pdf-markdown-documents';
@@ -49,19 +54,55 @@ export default function Home() {
     try {
       localStorage.removeItem(STORAGE_KEY);
       setStoredDocs([]);
-      setSuccess('Storage cleared successfully!');
+      vectorDB.clear();
+      setVectorStats({ documentCount: 0, totalChunks: 0, indexVersion: 0 });
+      setSuccess('Storage and vector database cleared successfully!');
       setTimeout(() => setSuccess(''), 3000);
     } catch (error) {
       console.error('Error clearing storage:', error);
       setError('Failed to clear storage');
       setTimeout(() => setError(''), 3000);
     }
-  }, []);
+  }, [vectorDB]);
 
-  // Load stored documents on component mount
+  // Vector search function
+  const handleVectorSearch = useCallback(async (query: string): Promise<SearchResult[]> => {
+    setIsSearching(true);
+    try {
+      const results = await vectorDB.search(query, 5);
+      return results;
+    } catch (error) {
+      console.error('Vector search error:', error);
+      throw error;
+    } finally {
+      setIsSearching(false);
+    }
+  }, [vectorDB]);
+
+  // Load stored documents and rebuild vector database on component mount
   useEffect(() => {
-    setStoredDocs(loadStoredDocs());
-  }, [loadStoredDocs]);
+    const loadData = async () => {
+      const docs = loadStoredDocs();
+      setStoredDocs(docs);
+      
+      // Rebuild vector database from stored documents
+      try {
+        for (const doc of docs) {
+          await vectorDB.addDocument(
+            doc.id,
+            doc.fileName,
+            doc.fileName.replace('.pdf', ''),
+            doc.markdown
+          );
+        }
+        setVectorStats(vectorDB.getStats());
+      } catch (error) {
+        console.error('Error rebuilding vector database:', error);
+      }
+    };
+    
+    loadData();
+  }, [loadStoredDocs, vectorDB]);
 
   const handleFileSelect = useCallback(async (file: File) => {
     setError('');
@@ -93,7 +134,21 @@ export default function Home() {
       const saved = saveDocToStorage(doc);
       
       if (saved) {
-        setSuccess(`Successfully converted and saved "${file.name}" to local storage!`);
+        // Also add to vector database
+        try {
+          await vectorDB.addDocument(
+            doc.id,
+            doc.fileName,
+            doc.fileName.replace('.pdf', ''),
+            markdownText
+          );
+          setVectorStats(vectorDB.getStats());
+        } catch (vectorError) {
+          console.error('Error adding to vector database:', vectorError);
+          // Don't fail the whole operation if vector DB fails
+        }
+        
+        setSuccess(`Successfully converted and saved "${file.name}" to local storage and vector database!`);
         setFileName('');
         setTimeout(() => setSuccess(''), 5000);
       } else {
@@ -134,7 +189,7 @@ export default function Home() {
                   {storedDocs.length} document{storedDocs.length !== 1 ? 's' : ''} stored
                 </p>
                 <p className="text-xs text-gray-500">
-                  {storedDocs.reduce((total, doc) => total + doc.characters, 0).toLocaleString()} characters total
+                  {storedDocs.reduce((total, doc) => total + doc.characters, 0).toLocaleString()} characters • {vectorStats.totalChunks} vectors
                 </p>
               </div>
               {storedDocs.length > 0 && (
@@ -270,6 +325,14 @@ export default function Home() {
                 ))}
               </div>
             </div>
+          )}
+
+          {/* Vector Search Section */}
+          {storedDocs.length > 0 && (
+            <VectorSearch
+              onSearch={handleVectorSearch}
+              isSearching={isSearching}
+            />
           )}
         </div>
       </main>
