@@ -1,17 +1,48 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// Dynamic import for client-side only
-let pdfjsLib: any = null;
+// Client-side PDF.js loading
+let pdfjsPromise: Promise<any> | null = null;
 
-// Initialize PDF.js on client-side
-const initPdfJs = async () => {
-  if (typeof window === 'undefined') return null;
-  
-  if (!pdfjsLib) {
-    pdfjsLib = await import('pdfjs-dist');
-    pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
+const loadPdfJs = (): Promise<any> => {
+  if (pdfjsPromise) {
+    return pdfjsPromise;
   }
-  return pdfjsLib;
+
+  pdfjsPromise = new Promise((resolve, reject) => {
+    if (typeof window === 'undefined') {
+      reject(new Error('PDF.js can only be used in the browser'));
+      return;
+    }
+
+    // Check if PDF.js is already loaded
+    if ((window as any).pdfjsLib) {
+      resolve((window as any).pdfjsLib);
+      return;
+    }
+
+    // Load PDF.js from CDN
+    const script = document.createElement('script');
+    script.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+    
+    script.onload = () => {
+      const pdfjsLib = (window as any).pdfjsLib;
+      if (pdfjsLib) {
+        // Set up worker
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        resolve(pdfjsLib);
+      } else {
+        reject(new Error('PDF.js failed to initialize'));
+      }
+    };
+
+    script.onerror = () => {
+      reject(new Error('Failed to load PDF.js from CDN'));
+    };
+
+    document.head.appendChild(script);
+  });
+
+  return pdfjsPromise;
 };
 
 export interface PDFTextItem {
@@ -48,10 +79,10 @@ export interface PDFContent {
  */
 export async function extractTextFromPDF(file: File): Promise<PDFContent> {
   try {
-    // Initialize PDF.js
-    const pdfjs = await initPdfJs();
+    // Load PDF.js
+    const pdfjs = await loadPdfJs();
     if (!pdfjs) {
-      throw new Error('PDF.js could not be initialized');
+      throw new Error('PDF.js could not be loaded');
     }
 
     const arrayBuffer = await file.arrayBuffer();
