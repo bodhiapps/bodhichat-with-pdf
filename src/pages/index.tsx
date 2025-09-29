@@ -1,17 +1,71 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import { PDFUpload } from '../components/PDFUpload';
-import { MarkdownDisplay } from '../components/MarkdownDisplay';
 import { extractTextFromPDF, convertPDFToStructuredText, convertToMarkdown } from '../lib/pdf-utils';
-import { FileText, Zap } from 'lucide-react';
+import { FileText, Zap, Database, CheckCircle } from 'lucide-react';
+
+interface StoredDocument {
+  id: string;
+  fileName: string;
+  markdown: string;
+  timestamp: number;
+  characters: number;
+  words: number;
+}
 
 export default function Home() {
   const [isProcessing, setIsProcessing] = useState(false);
   const [error, setError] = useState<string>('');
-  const [markdown, setMarkdown] = useState<string>('');
+  const [success, setSuccess] = useState<string>('');
+  const [storedDocs, setStoredDocs] = useState<StoredDocument[]>([]);
   const [fileName, setFileName] = useState<string>('');
+
+  // localStorage utilities
+  const STORAGE_KEY = 'pdf-markdown-documents';
+
+  const loadStoredDocs = useCallback(() => {
+    try {
+      const stored = localStorage.getItem(STORAGE_KEY);
+      return stored ? JSON.parse(stored) : [];
+    } catch (error) {
+      console.error('Error loading stored documents:', error);
+      return [];
+    }
+  }, []);
+
+  const saveDocToStorage = useCallback((doc: StoredDocument) => {
+    try {
+      const existing = loadStoredDocs();
+      const updated = [doc, ...existing];
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+      setStoredDocs(updated);
+      return true;
+    } catch (error) {
+      console.error('Error saving document:', error);
+      return false;
+    }
+  }, [loadStoredDocs]);
+
+  const clearStorage = useCallback(() => {
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+      setStoredDocs([]);
+      setSuccess('Storage cleared successfully!');
+      setTimeout(() => setSuccess(''), 3000);
+    } catch (error) {
+      console.error('Error clearing storage:', error);
+      setError('Failed to clear storage');
+      setTimeout(() => setError(''), 3000);
+    }
+  }, []);
+
+  // Load stored documents on component mount
+  useEffect(() => {
+    setStoredDocs(loadStoredDocs());
+  }, [loadStoredDocs]);
 
   const handleFileSelect = useCallback(async (file: File) => {
     setError('');
+    setSuccess('');
     setIsProcessing(true);
     setFileName(file.name);
 
@@ -25,21 +79,34 @@ export default function Home() {
       // Convert to Markdown
       const markdownText = convertToMarkdown(structuredText);
       
-      setMarkdown(markdownText);
+      // Create document object
+      const doc: StoredDocument = {
+        id: Date.now().toString(),
+        fileName: file.name,
+        markdown: markdownText,
+        timestamp: Date.now(),
+        characters: markdownText.length,
+        words: markdownText.split(/\s+/).filter(word => word.length > 0).length
+      };
+      
+      // Save to localStorage
+      const saved = saveDocToStorage(doc);
+      
+      if (saved) {
+        setSuccess(`Successfully converted and saved "${file.name}" to local storage!`);
+        setFileName('');
+        setTimeout(() => setSuccess(''), 5000);
+      } else {
+        throw new Error('Failed to save document to local storage');
+      }
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : 'An unexpected error occurred';
       setError(errorMessage);
-      setMarkdown('');
+      setTimeout(() => setError(''), 5000);
     } finally {
       setIsProcessing(false);
     }
-  }, []);
-
-  const handleReset = useCallback(() => {
-    setMarkdown('');
-    setError('');
-    setFileName('');
-  }, []);
+  }, [saveDocToStorage]);
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -50,25 +117,35 @@ export default function Home() {
             <div className="flex items-center space-x-3">
               <div className="flex items-center space-x-2">
                 <FileText className="w-8 h-8 text-blue-600" />
-                <Zap className="w-6 h-6 text-yellow-500" />
+                <Database className="w-6 h-6 text-green-500" />
               </div>
               <div>
                 <h1 className="text-xl font-bold text-gray-900">
                   PDF to Markdown Converter
                 </h1>
                 <p className="text-sm text-gray-500">
-                  Convert your PDF documents to Markdown format instantly
+                  Convert PDFs to Markdown and store locally
                 </p>
               </div>
             </div>
-            {markdown && (
-              <button
-                onClick={handleReset}
-                className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50"
-              >
-                New Conversion
-              </button>
-            )}
+            <div className="flex items-center space-x-3">
+              <div className="text-right">
+                <p className="text-sm font-medium text-gray-700">
+                  {storedDocs.length} document{storedDocs.length !== 1 ? 's' : ''} stored
+                </p>
+                <p className="text-xs text-gray-500">
+                  {storedDocs.reduce((total, doc) => total + doc.characters, 0).toLocaleString()} characters total
+                </p>
+              </div>
+              {storedDocs.length > 0 && (
+                <button
+                  onClick={clearStorage}
+                  className="px-4 py-2 text-sm font-medium text-red-600 bg-red-50 border border-red-200 rounded-md hover:bg-red-100"
+                >
+                  Clear Storage
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </header>
@@ -76,16 +153,23 @@ export default function Home() {
       {/* Main Content */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         <div className="space-y-8">
+          {/* Success/Error Messages */}
+          {success && (
+            <div className="bg-green-50 border border-green-200 rounded-lg p-4 flex items-center space-x-2">
+              <CheckCircle className="w-5 h-5 text-green-500" />
+              <p className="text-green-700">{success}</p>
+            </div>
+          )}
+
           {/* Instructions */}
-          {!markdown && !isProcessing && (
+          {!isProcessing && (
             <div className="text-center">
               <div className="max-w-2xl mx-auto">
                 <h2 className="text-2xl font-bold text-gray-900 mb-4">
-                  Transform PDFs into Clean Markdown
+                  Convert PDFs and Store Locally
                 </h2>
                 <p className="text-gray-600 mb-8">
-                  Upload any PDF document and get instant conversion to Markdown format. 
-                  Perfect for documentation, note-taking, and content migration.
+                  Upload PDF documents to convert them to Markdown format. All converted content is stored locally in your browser for easy access.
                 </p>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-6 text-left">
                   <div className="bg-white p-6 rounded-lg shadow-sm border">
@@ -103,18 +187,16 @@ export default function Home() {
                     </div>
                     <h3 className="font-semibold text-gray-900 mb-2">Auto Convert</h3>
                     <p className="text-gray-600 text-sm">
-                      Our AI automatically extracts text and converts it to properly formatted Markdown.
+                      Text is automatically extracted and converted to properly formatted Markdown.
                     </p>
                   </div>
                   <div className="bg-white p-6 rounded-lg shadow-sm border">
                     <div className="w-10 h-10 bg-purple-100 rounded-lg flex items-center justify-center mb-4">
-                      <svg className="w-5 h-5 text-purple-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                      </svg>
+                      <Database className="w-5 h-5 text-purple-600" />
                     </div>
-                    <h3 className="font-semibold text-gray-900 mb-2">Download</h3>
+                    <h3 className="font-semibold text-gray-900 mb-2">Store Locally</h3>
                     <p className="text-gray-600 text-sm">
-                      Preview, copy, or download your converted Markdown file ready for any platform.
+                      Converted Markdown is automatically saved to your browser's local storage.
                     </p>
                   </div>
                 </div>
@@ -123,20 +205,71 @@ export default function Home() {
           )}
 
           {/* Upload Section */}
-          <div className={markdown ? 'hidden' : 'block'}>
-            <PDFUpload
-              onFileSelect={handleFileSelect}
-              isProcessing={isProcessing}
-              error={error}
-            />
-          </div>
+          <PDFUpload
+            onFileSelect={handleFileSelect}
+            isProcessing={isProcessing}
+            error={error}
+          />
 
-          {/* Results Section */}
-          {markdown && (
-            <MarkdownDisplay
-              markdown={markdown}
-              title={fileName ? `${fileName.replace('.pdf', '')}.md` : 'Converted Markdown'}
-            />
+          {/* Stored Documents List */}
+          {storedDocs.length > 0 && (
+            <div className="bg-white rounded-lg border border-gray-200 overflow-hidden">
+              <div className="px-6 py-4 border-b border-gray-200 bg-gray-50">
+                <h3 className="text-lg font-semibold text-gray-900 flex items-center space-x-2">
+                  <Database className="w-5 h-5" />
+                  <span>Stored Documents ({storedDocs.length})</span>
+                </h3>
+                <p className="text-sm text-gray-600 mt-1">
+                  All documents are stored locally in your browser
+                </p>
+              </div>
+              <div className="divide-y divide-gray-200 max-h-96 overflow-y-auto">
+                {storedDocs.map((doc) => (
+                  <div key={doc.id} className="px-6 py-4 hover:bg-gray-50">
+                    <div className="flex items-center justify-between">
+                      <div className="flex-1">
+                        <h4 className="text-sm font-medium text-gray-900 truncate">
+                          {doc.fileName}
+                        </h4>
+                        <div className="mt-1 flex items-center space-x-4 text-xs text-gray-500">
+                          <span>{new Date(doc.timestamp).toLocaleString()}</span>
+                          <span>{doc.characters.toLocaleString()} characters</span>
+                          <span>{doc.words.toLocaleString()} words</span>
+                        </div>
+                      </div>
+                      <div className="flex items-center space-x-2">
+                        <button
+                          onClick={() => {
+                            navigator.clipboard.writeText(doc.markdown);
+                            setSuccess('Markdown copied to clipboard!');
+                            setTimeout(() => setSuccess(''), 3000);
+                          }}
+                          className="text-xs px-2 py-1 text-blue-600 hover:bg-blue-50 rounded"
+                        >
+                          Copy
+                        </button>
+                        <button
+                          onClick={() => {
+                            const blob = new Blob([doc.markdown], { type: 'text/markdown' });
+                            const url = URL.createObjectURL(blob);
+                            const a = document.createElement('a');
+                            a.href = url;
+                            a.download = `${doc.fileName.replace('.pdf', '')}.md`;
+                            document.body.appendChild(a);
+                            a.click();
+                            document.body.removeChild(a);
+                            URL.revokeObjectURL(url);
+                          }}
+                          className="text-xs px-2 py-1 text-green-600 hover:bg-green-50 rounded"
+                        >
+                          Download
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
           )}
         </div>
       </main>
@@ -150,7 +283,7 @@ export default function Home() {
               <a href="https://mozilla.github.io/pdf.js/" target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline">
                 Mozilla PDF.js
               </a>
-              {' '}• All processing happens locally in your browser • No data is sent to servers
+              {' '}• All processing and storage happens locally • No data is sent to servers
             </p>
           </div>
         </div>
